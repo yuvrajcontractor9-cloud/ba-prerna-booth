@@ -1,4 +1,6 @@
 name: Publish app
+# To change the frame, upload a new 1080x1920 PNG to this repository.
+# The newest PNG is used. The name does not matter.
 on: [push, workflow_dispatch]
 permissions:
   contents: read
@@ -13,9 +15,10 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Add frame, icons and offline support
         run: |
-          sha256sum index.html
           mkdir site
           cp index.html site/
           cat > site/manifest.webmanifest <<'E'
@@ -23,8 +26,7 @@ jobs:
           E
           cat > site/sw.js <<'E'
           // Saves the whole app on the device so it opens without internet.
-          // Change the version when you upload a new build.
-          const PREFIX = 'ba-prerna-', CACHE = PREFIX + 'v1';
+          const PREFIX = 'ba-prerna-', CACHE = PREFIX + 'BUILD';
           const FILES = ['./', 'overlay.png', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
           self.addEventListener('install', e => e.waitUntil(
             caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'})))).then(() => self.skipWaiting())
@@ -38,16 +40,25 @@ jobs:
             e.respondWith(caches.match(key, {ignoreSearch: true}).then(r => r || fetch(e.request)));
           });
           E
+          sed -i "s/BUILD/$(git rev-parse --short HEAD)/" site/sw.js
           curl -fsS https://voluble-horse-f5c043.netlify.app/ -o /tmp/site.html
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip -q install pillow
           /tmp/venv/bin/python - <<'PY'
-          import base64, hashlib, re
+          import base64, os, re, subprocess
           from PIL import Image
-          png = base64.b64decode(re.search(r'data:image/png;base64,([A-Za-z0-9+/=]+)', open('/tmp/site.html').read()).group(1))
-          assert hashlib.sha256(png).hexdigest() == '8614ca2ae72edfd7583271486ad7b5cc7924f1d2985c0bde9184cdfbea62e504', 'The frame on the site has changed'
-          open('site/overlay.png', 'wb').write(png)
-          logo = Image.open('site/overlay.png').convert('RGBA').crop((40, 55, 390, 315)).resize((860, 639), Image.LANCZOS)
+          first = '/tmp/first.png'
+          open(first, 'wb').write(base64.b64decode(re.search(r'data:image/png;base64,([A-Za-z0-9+/=]+)', open('/tmp/site.html').read()).group(1)))
+          log = subprocess.check_output(['git', '-c', 'core.quotePath=false', 'log', '--diff-filter=AMR', '--name-only', '--format=', '--', '*.png', '*.PNG'], text=True)
+          frame = next((f for f in log.splitlines() if f and os.path.exists(f)), first)
+          print('Frame used:', frame)
+          img = Image.open(frame).convert('RGBA')
+          assert abs(img.width / img.height - 9 / 16) < 0.01, 'The frame must be 1080x1920'
+          assert img.getpixel((img.width // 2, img.height // 2))[3] < 40, 'The middle of the frame must be transparent'
+          if img.size != (1080, 1920):
+              img = img.resize((1080, 1920), Image.LANCZOS)
+          img.save('site/overlay.png', optimize=True)
+          logo = Image.open(first).convert('RGBA').crop((40, 55, 390, 315)).resize((860, 639), Image.LANCZOS)
           icon = Image.new('RGB', (1024, 1024), 'white')
           icon.paste(logo, (82, 192), logo)
           for name, size in (('icon-512', 512), ('icon-192', 192), ('apple-touch-icon', 180)):
