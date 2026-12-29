@@ -68,5 +68,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      - run: sleep 20
       - id: deploy
         uses: actions/deploy-pages@v4
