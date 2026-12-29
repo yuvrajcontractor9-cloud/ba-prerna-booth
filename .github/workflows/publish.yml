@@ -1,0 +1,61 @@
+name: Publish app
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add frame, icons and offline support
+        run: |
+          sha256sum index.html
+          mkdir site
+          cp index.html site/
+          cat > site/manifest.webmanifest <<'E'
+          {"name":"BA PRERNA – Event Video Booth","short_name":"BA PRERNA","id":"./","start_url":"./","scope":"./","display":"standalone","orientation":"portrait","background_color":"#10131a","theme_color":"#10131a","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png"}]}
+          E
+          cat > site/sw.js <<'E'
+          // Saves the whole app on the device so it opens without internet.
+          // Change the version when you upload a new build.
+          const PREFIX = 'ba-prerna-', CACHE = PREFIX + 'v1';
+          const FILES = ['./', 'overlay.png', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+          self.addEventListener('install', e => e.waitUntil(
+            caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'})))).then(() => self.skipWaiting())
+          ));
+          self.addEventListener('activate', e => e.waitUntil(
+            caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())
+          ));
+          self.addEventListener('fetch', e => {
+            if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+            const key = e.request.mode === 'navigate' ? './' : e.request;
+            e.respondWith(caches.match(key, {ignoreSearch: true}).then(r => r || fetch(e.request)));
+          });
+          E
+          curl -fsS https://voluble-horse-f5c043.netlify.app/ -o /tmp/site.html
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip -q install pillow
+          /tmp/venv/bin/python - <<'PY'
+          import base64, hashlib, re
+          from PIL import Image
+          png = base64.b64decode(re.search(r'data:image/png;base64,([A-Za-z0-9+/=]+)', open('/tmp/site.html').read()).group(1))
+          assert hashlib.sha256(png).hexdigest() == '8614ca2ae72edfd7583271486ad7b5cc7924f1d2985c0bde9184cdfbea62e504', 'The frame on the site has changed'
+          open('site/overlay.png', 'wb').write(png)
+          logo = Image.open('site/overlay.png').convert('RGBA').crop((40, 55, 390, 315)).resize((860, 639), Image.LANCZOS)
+          icon = Image.new('RGB', (1024, 1024), 'white')
+          icon.paste(logo, (82, 192), logo)
+          for name, size in (('icon-512', 512), ('icon-192', 192), ('apple-touch-icon', 180)):
+              icon.resize((size, size), Image.LANCZOS).save('site/' + name + '.png')
+          PY
+          ls -la site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
