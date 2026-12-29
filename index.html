@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10131a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BA PRERNA">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<title>BA PRERNA – Event Video Booth</title>
+<style>
+:root{color-scheme:dark;--bg:#10131a;--lime:#d5ef00}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:#fff;font:16px system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+main{height:100dvh;display:flex;flex-direction:column;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 10px)}
+.stage{position:relative;flex:1;min-height:0;width:100%}
+.stage>canvas,.stage>#review{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#camera{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none}
+[hidden]{display:none!important}
+.status{display:flex;align-items:center;justify-content:center;gap:8px;color:#d9dce3;font-size:14px;min-height:20px;text-align:center}
+.dot{flex:none;width:9px;height:9px;border-radius:50%;background:#777}
+.dot.live{background:#42d392}.dot.rec{background:#ff4343;box-shadow:0 0 0 5px #ff434333}
+.controls{display:flex;gap:10px;width:100%;max-width:440px}
+button{flex:1;min-height:52px;border:0;border-radius:14px;padding:12px;font:700 16px system-ui,-apple-system,sans-serif;background:#303746;color:#fff}
+button.primary{flex:2;background:var(--lime);color:#171a00}
+button.stop{background:#e02f2f;color:#fff}
+button:active{opacity:.75}button:disabled{opacity:.4}
+#tip{color:#c7cbd4;font-size:13px;text-align:center;line-height:1.4;max-width:440px}
+</style>
+</head>
+<body>
+<main>
+<div class="stage">
+<video id="camera" playsinline autoplay muted></video>
+<canvas id="output" width="1080" height="1920"></canvas>
+<video id="review" playsinline controls hidden></video>
+</div>
+<div class="status" role="status"><span class="dot" id="dot"></span><span id="status">Tap “Start camera” and allow camera access</span></div>
+<div id="tip" hidden>To install: tap Share, then “Add to Home Screen”.</div>
+<div class="controls">
+<button class="primary" id="start">Start camera</button>
+<button id="switch" hidden>Switch camera</button>
+<button class="primary" id="record" hidden>● Start recording</button>
+<button id="retake" hidden>Retake</button>
+<button class="primary" id="save" hidden>Save video</button>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const canvas=$('output'),ctx=canvas.getContext('2d',{alpha:false}),camera=$('camera'),review=$('review');
+const overlay=new Image();overlay.src='overlay.png';
+let stream=null,recorder=null,facing='user',file=null,url=null,timer=0,lock=null,mode='idle',starting=false;
+
+function status(t,m=''){$('status').textContent=t;$('dot').className='dot '+m}
+function show(m){
+  mode=m;
+  $('start').hidden=m!=='idle';
+  $('switch').hidden=m!=='ready';
+  $('record').hidden=m!=='ready'&&m!=='recording';
+  $('retake').hidden=$('save').hidden=review.hidden=m!=='review';
+  canvas.style.visibility=m==='review'?'hidden':'visible';
+  $('record').textContent=m==='recording'?'■ Stop recording':'● Start recording';
+  $('record').classList.toggle('stop',m==='recording');
+}
+function draw(){
+  const w=canvas.width,h=canvas.height;
+  if(stream&&camera.readyState>=2&&camera.videoWidth){
+    const vw=camera.videoWidth,vh=camera.videoHeight,s=Math.max(w/vw,h/vh),sw=w/s,sh=h/s;
+    ctx.save();
+    if(facing==='user'){ctx.translate(w,0);ctx.scale(-1,1)}
+    ctx.drawImage(camera,(vw-sw)/2,(vh-sh)/2,sw,sh,0,0,w,h);
+    ctx.restore();
+    if(overlay.complete&&overlay.naturalWidth)ctx.drawImage(overlay,0,0,w,h);
+  }else if(mode!=='recording'){
+    ctx.fillStyle='#090b10';ctx.fillRect(0,0,w,h);
+    ctx.fillStyle='#fff';ctx.textAlign='center';
+    ctx.font='bold 56px system-ui';ctx.fillText('BA PRERNA VIDEO BOOTH',w/2,920);
+    ctx.font='38px system-ui';ctx.fillText('Start camera to begin',w/2,990);
+  }
+  requestAnimationFrame(draw);
+}
+function stopCamera(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;camera.srcObject=null}
+async function startCamera(){
+  if(starting)return;starting=true;
+  try{
+    stopCamera();status('Starting camera…');
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:true});
+    stream=s;camera.srcObject=s;await camera.play();
+    s.getVideoTracks()[0].addEventListener('ended',()=>{if(stream===s){if(mode==='recording')stopRecording();else if(mode==='ready')reset()}});
+    show('ready');status('Camera ready','live');keepAwake();
+  }catch(e){
+    stopCamera();show('idle');
+    status(!navigator.mediaDevices?'The camera needs an https:// link.':
+      e.name==='NotAllowedError'?'Camera or microphone is blocked. Allow both in Settings, then try again.':
+      e.name==='NotFoundError'?'No camera or microphone found.':'The camera did not start. Close other camera apps and try again.');
+  }finally{starting=false}
+}
+function reset(){stopCamera();show('idle');status('Camera paused. Tap “Start camera”.')}
+async function keepAwake(){try{if(navigator.wakeLock&&(!lock||lock.released))lock=await navigator.wakeLock.request('screen')}catch(e){}}
+
+// MP4 comes first: iPhone Photos cannot store WebM.
+const TYPES=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm'];
+function makeRecorder(s){
+  for(const t of TYPES)if(MediaRecorder.isTypeSupported(t))try{return new MediaRecorder(s,{mimeType:t,videoBitsPerSecond:8e6,audioBitsPerSecond:128e3})}catch(e){}
+  return new MediaRecorder(s);
+}
+function startRecording(){
+  const chunks=[];let out,r;
+  try{
+    out=canvas.captureStream(30);
+    stream.getAudioTracks().forEach(t=>out.addTrack(t));
+    r=recorder=makeRecorder(out);
+    r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+    r.onerror=()=>stopRecording();
+    r.onstop=()=>{
+      clearInterval(timer);out.getVideoTracks().forEach(t=>t.stop());
+      const type=(r.mimeType||chunks[0]?.type||'video/mp4').split(';')[0],blob=new Blob(chunks,{type});
+      if(!blob.size){show(stream?'ready':'idle');status('Nothing was recorded. Please try again.');return}
+      const d=new Date(),p=n=>String(n).padStart(2,'0');
+      file=new File([blob],`ba-prerna-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${type.includes('mp4')?'mp4':'webm'}`,{type});
+      url=URL.createObjectURL(blob);review.src=url;
+      show('review');status('Video ready. Save it before you retake.','live');
+    };
+    r.start();
+  }catch(e){status('This device cannot record here. Update iOS and try again.');return}
+  show('recording');
+  const t0=Date.now(),tick=()=>{const s=Math.floor((Date.now()-t0)/1000);status(`Recording ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`,'rec')};
+  tick();timer=setInterval(tick,250);
+}
+function stopRecording(){if(recorder&&recorder.state!=='inactive')recorder.stop()}
+
+// Inside the iPhone app, the video goes straight to Photos.
+const saver=window.webkit?.messageHandlers?.saver;
+async function saveToPhotos(){
+  const b=$('save');b.disabled=$('retake').disabled=true;status('Saving to Photos…','live');
+  try{
+    await saver.postMessage({step:'begin'});
+    for(let i=0;i<file.size;i+=1572864){
+      const data=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result.split(',')[1]);f.onerror=no;f.readAsDataURL(file.slice(i,i+1572864))});
+      await saver.postMessage({step:'chunk',data});
+    }
+    await saver.postMessage({step:'end'});
+    status('Saved to Photos. Tap Retake for the next video.','live');
+  }catch(e){status(String(e&&e.message||e).includes('denied')?'Photos access is off. Allow it in Settings, then save again.':'Not saved. Tap “Save video” again.')}
+  b.disabled=$('retake').disabled=false;
+}
+async function save(){
+  if(!file)return;
+  if(saver)return saveToPhotos();
+  if(navigator.canShare&&navigator.canShare({files:[file]})&&navigator.maxTouchPoints>0){
+    try{await navigator.share({files:[file]});status('Done. Tap Retake for the next video.','live');return}
+    catch(e){if(e.name==='AbortError'){status('Not saved yet. Tap “Save video” again.','live');return}}
+  }
+  const a=document.createElement('a');a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove();
+  status('Video downloaded.','live');
+}
+function retake(){
+  review.pause();review.removeAttribute('src');review.load();
+  URL.revokeObjectURL(url);url=file=null;
+  const t=stream&&stream.getVideoTracks()[0];
+  if(t&&t.readyState==='live'){show('ready');status('Camera ready','live');camera.play().catch(()=>{})}else startCamera();
+}
+$('start').onclick=startCamera;
+$('switch').onclick=()=>{facing=facing==='user'?'environment':'user';startCamera()};
+$('record').onclick=()=>mode==='recording'?stopRecording():startRecording();
+$('retake').onclick=retake;$('save').onclick=save;
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){if(mode==='recording')stopRecording();return}
+  if(mode==='ready'){keepAwake();const t=stream&&stream.getVideoTracks()[0];if(!t||t.readyState!=='live'||t.muted)startCamera();else camera.play().catch(()=>{})}
+});
+const installed=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+$('tip').hidden=!(/iPhone|iPad/.test(navigator.userAgent)&&!installed&&!saver);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+show('idle');draw();
+</script>
+</body>
+</html>
