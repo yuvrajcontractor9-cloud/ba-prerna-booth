@@ -1,0 +1,27 @@
+name: Add Vibrant Gujarat frame
+# Ran once to add frame-vibrant-gujarat-2027.png. It can be deleted.
+on:
+  push:
+    paths: ['.github/workflows/add-frame.yml']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          F=frame-vibrant-gujarat-2027.png
+          curl -fsS https://d2ol7oe51mr4n9.cloudfront.net/user_3H8CLpH1aHD8EN0fD0rTItewHh9/6d0f2981-c76a-4c8e-ac34-db5d5ab136e0.png -o $F
+          echo "cff81614d0921f41c8673e33c0c80c2bfd20949e0875f0a0a6df648748735af7  $F" | sha256sum -c
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $F
+          git diff --cached --quiet || git commit -m "Add Vibrant Gujarat 2027 frame"
+          git push
+          sleep 60
+          gh workflow run publish.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
